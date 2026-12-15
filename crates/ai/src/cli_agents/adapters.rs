@@ -259,6 +259,11 @@ pub trait AgentAdapter: Send + Sync {
     fn sign_in_fix(&self) -> Option<String> {
         None
     }
+    /// The arguments that stop one run once it has spent `usd` (R5.3), for an agent that takes such
+    /// a cap. `None`: it takes none, and is only checked between turns.
+    fn budget_args(&self, _usd: f64) -> Option<Vec<String>> {
+        None
+    }
     /// Whether what a build needs from this computer is there, for an agent that's handed our tool
     /// server, checked before a build starts. An agent that isn't handed it has nothing to check.
     /// `stop` ends the check when the person stops the build.
@@ -773,6 +778,11 @@ impl AgentAdapter for ClaudeCode {
         sign_in_hint_in("login", in_flatpak(), self.folder.as_deref())
     }
 
+    /// `--max-budget-usd`, which its `--help` lists for print mode (`-p`, as every run here is).
+    fn budget_args(&self, usd: f64) -> Option<Vec<String>> {
+        Some(vec!["--max-budget-usd".into(), format!("{usd:.2}")])
+    }
+
     /// The session under Claude Code's own folder (see [`claude_session_file`]).
     fn session_file(&self, id: &str) -> Option<std::path::PathBuf> {
         claude_session_file(&self.config_dir()?, id)
@@ -1059,10 +1069,13 @@ impl AgentAdapter for Codex {
         for tool in craft_anything_engine::AGENT_APP_PREAPPROVED_TOOLS {
             v.extend(["-c".into(), format!("mcp_servers.{MCP_NAME}.tools.{tool}.approval_mode=\"approve\"")]);
         }
-        // Some Codex versions have no native plan tool. Builders can still update our checklist;
-        // this tool only reports plan progress, without running commands or changing files.
+        // Builders: build_checklist only reports plan progress (some Codex versions have no plan
+        // tool). build_command_run goes through our own approval (Clean room, the policy, Auto
+        // mode) as for any builder; unapproved, `codex exec` refuses it and can't build (#1867).
         if cx.builder {
-            v.extend(["-c".into(), format!("mcp_servers.{MCP_NAME}.tools.build_checklist.approval_mode=\"approve\"")]);
+            for tool in ["build_checklist", "build_command_run"] {
+                v.extend(["-c".into(), format!("mcp_servers.{MCP_NAME}.tools.{tool}.approval_mode=\"approve\"")]);
+            }
         }
         if let Some(m) = &cx.options.cli_model {
             v.extend(["-m".into(), m.clone()]);
